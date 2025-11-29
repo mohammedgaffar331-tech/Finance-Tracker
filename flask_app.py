@@ -2,6 +2,7 @@ from flask import Flask, request, redirect, url_for, session, render_template_st
 from functools import wraps
 import mysql.connector
 from datetime import datetime, timedelta, date
+import calendar
 import bcrypt
 import io
 import csv
@@ -245,7 +246,18 @@ def generate_recurring_transactions(user_id):
             elif trans['recurrence_pattern'] == 'weekly':
                 next_date += timedelta(weeks=1)
             elif trans['recurrence_pattern'] == 'monthly':
-                next_date = (next_date.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+                # Calculate next month and year
+                year = next_date.year
+                month = next_date.month + 1
+                if month > 12:
+                    month = 1
+                    year += 1
+
+                # Handle end of month (e.g. Jan 31 -> Feb 28)
+                _, days_in_month = calendar.monthrange(year, month)
+                day = min(next_date.day, days_in_month)
+
+                next_date = next_date.replace(year=year, month=month, day=day)
             elif trans['recurrence_pattern'] == 'yearly':
                 try:
                     next_date = next_date.replace(year=next_date.year + 1)
@@ -2374,6 +2386,22 @@ def add_transaction():
          data.get('description'), data.get('date'), data.get('account_name'), 
          data.get('is_recurring', False), data.get('recurrence_pattern', 'none'), goal_id)
         )
+
+        # Update account balance
+        account_name = data.get('account_name')
+        if account_name:
+            amount = float(data.get('amount'))
+            if data.get('type') == 'expense':
+                cursor.execute(
+                    "UPDATE accounts SET balance = balance - %s WHERE user_id = %s AND name = %s",
+                    (amount, user_id, account_name)
+                )
+            elif data.get('type') == 'income':
+                cursor.execute(
+                    "UPDATE accounts SET balance = balance + %s WHERE user_id = %s AND name = %s",
+                    (amount, user_id, account_name)
+                )
+
         conn.commit()
         cursor.close()
         conn.close()
@@ -2435,6 +2463,27 @@ def delete_transaction(transaction_id):
         return jsonify({"error": "Database connection failed"}), 500
     
     cursor = conn.cursor(dictionary=True)
+
+    # Get transaction details before deleting
+    cursor.execute("SELECT * FROM transactions WHERE id = %s AND user_id = %s", (transaction_id, user_id))
+    transaction = cursor.fetchone()
+
+    if transaction:
+        # Revert account balance
+        account_name = transaction['account_name']
+        amount = float(transaction['amount'])
+        if account_name:
+            if transaction['type'] == 'expense':
+                cursor.execute(
+                    "UPDATE accounts SET balance = balance + %s WHERE user_id = %s AND name = %s",
+                    (amount, user_id, account_name)
+                )
+            elif transaction['type'] == 'income':
+                cursor.execute(
+                    "UPDATE accounts SET balance = balance - %s WHERE user_id = %s AND name = %s",
+                    (amount, user_id, account_name)
+                )
+
     cursor.execute("DELETE FROM transactions WHERE id = %s AND user_id = %s", (transaction_id, user_id))
     conn.commit()
     cursor.close()
