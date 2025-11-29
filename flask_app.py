@@ -2,6 +2,7 @@ from flask import Flask, request, redirect, url_for, session, render_template_st
 from functools import wraps
 import mysql.connector
 from datetime import datetime, timedelta, date
+import calendar
 import bcrypt
 import io
 import csv
@@ -245,7 +246,18 @@ def generate_recurring_transactions(user_id):
             elif trans['recurrence_pattern'] == 'weekly':
                 next_date += timedelta(weeks=1)
             elif trans['recurrence_pattern'] == 'monthly':
-                next_date = (next_date.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+                # Calculate next month and year
+                year = next_date.year
+                month = next_date.month + 1
+                if month > 12:
+                    month = 1
+                    year += 1
+
+                # Handle end of month (e.g. Jan 31 -> Feb 28)
+                _, days_in_month = calendar.monthrange(year, month)
+                day = min(next_date.day, days_in_month)
+
+                next_date = next_date.replace(year=year, month=month, day=day)
             elif trans['recurrence_pattern'] == 'yearly':
                 try:
                     next_date = next_date.replace(year=next_date.year + 1)
